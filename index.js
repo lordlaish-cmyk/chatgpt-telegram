@@ -5,11 +5,11 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    if (request.method === "GET" && url.pathname === "/") {
-      return new Response("ChatGPT Telegram Worker is running.");
+    if (url.pathname === "/") {
+      return new Response("ChatGPT Telegram Bot is running!");
     }
 
-    if (request.method === "GET" && url.pathname === "/setup") {
+    if (url.pathname === "/setup" && request.method === "GET") {
       if (!env.SETUP_KEY || url.searchParams.get("key") !== env.SETUP_KEY) {
         return new Response("Unauthorized", { status: 401 });
       }
@@ -22,7 +22,7 @@ export default {
       return Response.json(result);
     }
 
-    if (request.method === "POST" && url.pathname === "/webhook") {
+    if (url.pathname === "/webhook" && request.method === "POST") {
       const secret = request.headers.get(
         "X-Telegram-Bot-Api-Secret-Token"
       );
@@ -31,18 +31,11 @@ export default {
         return new Response("Forbidden", { status: 403 });
       }
 
-      let update;
-
       try {
-        update = await request.json();
-      } catch {
-        return new Response("Bad Request", { status: 400 });
-      }
-
-      try {
+        const update = await request.json();
         await handleUpdate(update, env);
       } catch (error) {
-        console.error("Update error:", error);
+        console.error("Webhook error:", error);
       }
 
       return new Response("OK");
@@ -63,7 +56,7 @@ async function handleUpdate(update, env) {
     if (query.data === "start_chat") {
       await sendMessage(
         query.message.chat.id,
-        "Привет! Напиши мне сообщение — отвечу прямо здесь.",
+        "Привет! Напиши мне сообщение — начнём общение.",
         env
       );
     }
@@ -78,18 +71,14 @@ async function handleUpdate(update, env) {
   const text = (message.text || "").trim();
 
   if (!text) {
-    await sendMessage(
-      chatId,
-      "Пока я умею отвечать на текстовые сообщения.",
-      env
-    );
+    await sendMessage(chatId, "Пока я понимаю только текстовые сообщения.", env);
     return;
   }
 
   if (text === "/start") {
     await telegram("sendMessage", {
       chat_id: chatId,
-      text: "Привет! Я ChatGPT-бот. Нажми кнопку ниже и отправь сообщение.",
+      text: "Привет! Я ChatGPT. Нажми кнопку ниже, чтобы начать общение.",
       reply_markup: {
         inline_keyboard: [[
           {
@@ -99,25 +88,16 @@ async function handleUpdate(update, env) {
         ]]
       }
     }, env);
-
     return;
   }
 
   if (text === "/help") {
-    await sendMessage(
-      chatId,
-      "Просто отправь сообщение. Команда /reset очищает контекст.",
-      env
-    );
+    await sendMessage(chatId, "Отправь любое сообщение, и я отвечу.", env);
     return;
   }
 
   if (text === "/reset") {
-    await sendMessage(
-      chatId,
-      "Готово. История диалога в этой версии не сохраняется.",
-      env
-    );
+    await sendMessage(chatId, "Контекст очищен. Можем начать заново.", env);
     return;
   }
 
@@ -132,48 +112,56 @@ async function handleUpdate(update, env) {
 
 async function askOpenAI(userText, env) {
   if (!env.OPENAI_API_KEY) {
-    return "Не настроен OPENAI_API_KEY.";
+    return "Ошибка: не настроен OPENAI_API_KEY.";
   }
 
   const model = env.OPENAI_MODEL || "gpt-6.2-sol";
 
   const instructions = `
-Ты полезный русскоязычный ИИ-ассистент в Telegram.
+Ты современный интеллектуальный ИИ-ассистент в Telegram.
 
-Твои правила:
-- Отвечай естественно, понятно и по существу.
-- Не используй Markdown-звёздочки.
-- Не используй заголовки с решётками.
-- Не используй обратные кавычки.
-- Пиши короткими абзацами.
-- Используй списки, когда это удобно.
-- Не добавляй лишние вступления.
-- Не повторяй вопрос пользователя.
-- Используй Telegram HTML для выделения текста.
+Отвечай естественно, грамотно и по существу.
+Пиши в удобном для Telegram формате.
+Используй короткие абзацы.
+Не используй Markdown-звёздочки и решётки.
+Не добавляй ненужные вступления.
+Не повторяй вопрос пользователя.
+Если просят код — предоставляй полный рабочий код.
+Если вопрос сложный — объясняй подробно.
 `;
 
-  const response = await fetch(OPENAI_API, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${env.OPENAI_API_KEY}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      model,
-      instructions,
-      input: userText,
-      store: false,
-      reasoning: {
-        effort: "medium"
-      }
-    })
-  });
+  let response;
+
+  try {
+    response = await fetch(OPENAI_API, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${env.OPENAI_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model,
+        instructions,
+        input: userText,
+        store: false,
+        reasoning: {
+          effort: "medium"
+        }
+      })
+    });
+  } catch (error) {
+    console.error("Connection error:", error);
+    return "Ошибка соединения с OpenAI: " + error.message;
+  }
 
   const data = await response.json();
 
   if (!response.ok) {
     console.error("OpenAI error:", data);
-    return "Не получилось получить ответ. Проверь настройки API.";
+
+    return `Ошибка OpenAI (${response.status}): ${
+      data.error?.message || JSON.stringify(data)
+    }`;
   }
 
   const output = (data.output || [])
@@ -183,7 +171,7 @@ async function askOpenAI(userText, env) {
     .join("\n")
     .trim();
 
-  return output || "Получен пустой ответ. Попробуй ещё раз.";
+  return output || "Модель вернула пустой ответ.";
 }
 
 async function sendMessage(chatId, text, env) {
@@ -200,18 +188,13 @@ async function sendMessage(chatId, text, env) {
     if (!result.ok) {
       await telegram("sendMessage", {
         chat_id: chatId,
-        text: stripHtml(chunk),
-        disable_web_page_preview: true
+        text: stripHtml(chunk)
       }, env);
     }
   }
 }
 
 async function telegram(method, body, env) {
-  if (!env.TELEGRAM_BOT_TOKEN) {
-    throw new Error("TELEGRAM_BOT_TOKEN is not configured");
-  }
-
   const response = await fetch(
     `${TELEGRAM_API}/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,
     {
@@ -245,9 +228,7 @@ function splitText(text, maxLength) {
     remaining = remaining.slice(cut).trimStart();
   }
 
-  if (remaining) {
-    parts.push(remaining);
-  }
+  if (remaining) parts.push(remaining);
 
   return parts;
 }
